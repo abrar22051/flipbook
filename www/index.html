@@ -200,5 +200,55 @@ fetch("https://api.github.com/repos/"+REPO+"/releases/latest").then(r=>r.json())
 }).catch(()=>{});
 renderLib();
 </script>
+  <style>
+#stage{display:block!important;overflow:auto!important;padding:0!important}
+#book{margin:0 auto}
+</style>
+<script>
+var zoom=1,pgs=[],pw=0,ph=0,rt;
+async function pdfPages(blob){
+  const pdf=await pdfjsLib.getDocument({data:await blob.arrayBuffer()}).promise;
+  const v=(await pdf.getPage(1)).getViewport({scale:1}),sc=1700/v.height,out=[];
+  for(let i=1;i<=pdf.numPages;i++){
+    note("Preparing page "+i+" of "+pdf.numPages+"…");
+    const p=await pdf.getPage(i),vp=p.getViewport({scale:sc}),c=document.createElement("canvas");
+    c.width=vp.width;c.height=vp.height;
+    await p.render({canvasContext:c.getContext("2d"),viewport:vp}).promise;
+    const d=document.createElement("div"),im=new Image();d.className="page pdf";im.src=c.toDataURL("image/jpeg",.75);d.appendChild(im);out.push(d);
+  }
+  return{pages:out,w:Math.round(v.width),h:Math.round(v.height)};
+}
+function build(){
+  const st=$("#stage");let at=cur.page||0;
+  if(flip){try{at=flip.getCurrentPageIndex()}catch(e){}try{flip.destroy()}catch(e){}flip=null}
+  const old=$("#book");if(old)old.remove();
+  const b=document.createElement("div");b.id="book";
+  b.style.width=st.clientWidth*zoom+"px";b.style.height=st.clientHeight*zoom+"px";
+  st.appendChild(b);pgs.forEach(p=>b.appendChild(p));
+  st.style.touchAction=zoom===1?"none":"pan-x pan-y";
+  flip=new St.PageFlip(b,{width:pw,height:ph,size:"stretch",minWidth:200,maxWidth:2000,minHeight:300,maxHeight:3000,showCover:true,maxShadowOpacity:.55,mobileScrollSupport:false,useMouseEvents:zoom===1,flippingTime:900});
+  flip.loadFromHTML(b.querySelectorAll(".page"));
+  new ResizeObserver(()=>b.style.setProperty("--s",b.querySelector(".page").clientWidth/pw)).observe(b.querySelector(".page"));
+  flip.on("flip",e=>{cur.page=e.data;cur.opened=Date.now();sync();save()});
+  if(at)flip.turnToPage(at);
+  st.scrollLeft=(b.clientWidth-st.clientWidth)/2;st.scrollTop=(b.clientHeight-st.clientHeight)/2;
+  sync();
+}
+function mount(pages,w,h){
+  if(pages.length%2)pages.push(blank());
+  pgs=pages;pw=w;ph=h;zoom=1;cur.total=pages.length;$("#slide").max=cur.total-1;
+  build();save();
+}
+function setZoom(z){z=Math.max(1,Math.min(3,z));if(!flip||z===zoom)return;zoom=z;build()}
+const zo=document.createElement("button"),zi=document.createElement("button");
+zo.textContent="−";zi.textContent="+";zo.setAttribute("aria-label","Zoom out");zi.setAttribute("aria-label","Zoom in");
+$("#nx").before(zo,zi);
+zo.onclick=()=>setZoom(zoom-.5);zi.onclick=()=>setZoom(zoom+.5);
+let d0=0,d1=0;const dist=t=>Math.hypot(t[0].clientX-t[1].clientX,t[0].clientY-t[1].clientY),stg=$("#stage");
+stg.addEventListener("touchstart",e=>{if(e.touches.length===2){e.stopPropagation();d0=d1=dist(e.touches)}},true);
+stg.addEventListener("touchmove",e=>{if(e.touches.length===2){e.stopPropagation();d1=dist(e.touches)}},true);
+stg.addEventListener("touchend",e=>{if(d0&&e.touches.length<2){const r=d1/d0;d0=d1=0;if(r>1.25)setZoom(zoom+.5);else if(r<.8)setZoom(zoom-.5)}},true);
+addEventListener("resize",()=>{clearTimeout(rt);rt=setTimeout(()=>{if(flip&&!$("#rd").hidden)build()},300)});
+</script>
 </body>
 </html>
