@@ -2,6 +2,9 @@
   "name": "flipbook-reader",
   "version": "1.0.0",
   "private": true,
+  "scripts": {
+    "capacitor:sync:after": "node patch-manifest.js"
+  },
   "dependencies": {
     "@capacitor-community/file-opener": "6.0.1",
     "@capacitor/android": "^6.1.2",
