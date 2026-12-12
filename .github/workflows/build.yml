@@ -27,6 +27,9 @@ jobs:
       - name: Use the same signing key every build (needed for updates)
         run: mkdir -p ~/.android && cp debug.keystore ~/.android/debug.keystore
       - run: npx cap add android
+            - name: Allow the app to install updates
+        run: |
+          sed -i 's#</manifest>#<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/></manifest>#' android/app/src/main/AndroidManifest.xml
       - run: |
           sed -i "s/versionCode 1/versionCode ${{ github.run_number }}/" android/app/build.gradle
           npx cap sync android
