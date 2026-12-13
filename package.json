@@ -12,6 +12,7 @@
     "@capacitor/cli": "^6.1.2",
     "@capacitor/core": "^6.1.2",
     "@capacitor/filesystem": "^6.0.4",
+    "@capacitor/share": "^6.0.4",
     "jszip": "3.10.1",
     "page-flip": "2.0.7",
     "pdfjs-dist": "3.11.174"
