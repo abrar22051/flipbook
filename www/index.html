@@ -59,14 +59,14 @@ mark{color:inherit;border-radius:2px}
 </head>
 <body data-t="paper">
 <section id="lib">
-  <header><h1>My books</h1><label class="btn">Add PDF or EPUB<input id="add" type="file" accept=".pdf,.epub,application/pdf,application/epub+zip" multiple></label></header>
+  <header><h1>My books</h1><label class="btn">Add PDF or EPUB<input id="add" type="file" accept=".pdf,.epub,application/pdf,application/epub+zip" multiple></label><button id="bk">Backup</button><label class="btn">Restore<input id="rst" type="file" accept=".json,application/json"></label></header>
   <div id="upd" hidden></div>
   <div id="libbody"><p id="none">Your shelf is empty. Add a PDF or EPUB to start reading.</p><div id="grid"></div></div>
 </section>
 <section id="rd" hidden>
   <header>
     <button id="back">Library</button><h1 id="ttl"></h1>
-    <button id="mk">Mark page</button><button id="ml">Marks</button><button id="hb">Highlights</button><button id="th">Theme</button><button id="fsb">Full screen</button>
+    <button id="mk">Mark page</button><button id="ml">Marks</button><button id="hmb">Highlighter</button><button id="hb">Highlights</button><button id="th">Theme</button><button id="fsb">Full screen</button>
   </header>
   <div id="panel" hidden></div>
   <div id="sel" hidden></div>
@@ -96,11 +96,12 @@ async function renderLib(){
   g.innerHTML="";$("#none").hidden=bs.length>0;
   bs.forEach(b=>{
     const d=document.createElement("div");d.className="card";
-    d.innerHTML='<b></b><small></small><div class="row"><button class="pri">Read</button><button>Remove</button></div>';
+    d.innerHTML='<b></b><small></small><div class="row"><button class="pri">Read</button><button>Share notes</button><button>Remove</button></div>';
     d.querySelector("b").textContent=b.name;
     d.querySelector("small").textContent=b.type+(b.total?", page "+(b.page+1)+" of "+b.total:"");
-    const [rd,rm]=d.querySelectorAll("button");
+    const [rd,sn,rm]=d.querySelectorAll("button");
     rd.onclick=()=>openBook(b.id);
+    sn.onclick=()=>exportNotes(b);
     rm.onclick=async()=>{await tx("m","readwrite",s=>s.delete(b.id));await tx("f","readwrite",s=>s.delete(b.id));renderLib()};
     g.appendChild(d)});
 }
@@ -268,8 +269,9 @@ function zpage(p,pwc,hc){
 async function textLayer(p,tl,pwc){
   try{
     const pg=await pdf.getPage(p+1),tc=await pg.getTextContent();
-    pdfjsLib.renderTextLayer({textContentSource:tc,textContent:tc,container:tl,viewport:pg.getViewport({scale:pwc/pw}),textDivs:[]});
-  }catch(e){}
+    await pdfjsLib.renderTextLayer({textContentSource:tc,textContent:tc,container:tl,viewport:pg.getViewport({scale:pwc/pw}),textDivs:[]}).promise;
+    if(hm&&!tl.children.length){note("This page has no selectable text (it may be a scan).");setTimeout(()=>note(""),3500)}
+  }catch(e){if(hm){note("Couldn’t read this page’s text.");setTimeout(()=>note(""),3500)}}
 }
 function zbuild(){
   const idx=spread(),W=zv.clientWidth,H=zv.clientHeight,n=idx.length,k=Math.min(W/(n*pw),H/ph),pwc=pw*k,hc=ph*k;
@@ -296,7 +298,7 @@ function openZoom(s,clientX,clientY){
 function closeZoom(){
   if(!zs)return;zs=null;hiT++;hiTask.forEach(t=>{try{t.cancel()}catch(e){}});hiTask=[];
   zv.hidden=true;zc.innerHTML="";const b=$("#book");if(b)b.style.visibility="";
-  $("#sel").hidden=true;sync();
+  hm=false;selUI();$("#sel").hidden=true;sync();
 }
 const hiSoon=()=>{clearTimeout(hT);hT=setTimeout(hires,150)};
 async function hires(){
@@ -326,12 +328,13 @@ const dd=()=>{const [a,b]=[...ptr.values()];return Math.hypot(a[0]-b[0],a[1]-b[1
 const mm=()=>{const [a,b]=[...ptr.values()];return[(a[0]+b[0])/2,(a[1]+b[1])/2]};
 zv.addEventListener("pointerdown",e=>{
   if(!zs)return;ptr.set(e.pointerId,[e.clientX,e.clientY]);
-  if(ptr.size===1){gt={x:e.clientX,y:e.clientY,t:Date.now()};gp=false}
-  else if(ptr.size===2){gt=null;gp=true;gd=dd();gm=mm()}
+  if(ptr.size===1){gt={x:e.clientX,y:e.clientY,t:Date.now()};gp=false;hr=null;hs=hm?caretAt(e.clientX,e.clientY):null}
+  else if(ptr.size===2){gt=null;gp=true;hs=null;hr=null;gd=dd();gm=mm()}
 });
 zv.addEventListener("pointermove",e=>{
   if(!zs||!ptr.has(e.pointerId))return;const o=ptr.get(e.pointerId);ptr.set(e.pointerId,[e.clientX,e.clientY]);
   if(ptr.size===1){
+    if(hm){hlMove(e);return}
     if(!getSelection().isCollapsed)return;
     zs.x+=e.clientX-o[0];zs.y+=e.clientY-o[1];zclamp();zapply();hiSoon();
   }else if(ptr.size===2){
@@ -342,9 +345,10 @@ zv.addEventListener("pointermove",e=>{
 function pup(e){
   if(!ptr.has(e.pointerId))return;ptr.delete(e.pointerId);if(!zs)return;
   if(gp){if(!ptr.size){gp=false;if(zs.s<1.05)closeZoom();else hiSoon()}return}
+  if(hm){gt=null;if(!ptr.size)hlEnd();return}
   if(!gt||ptr.size)return;const t=gt;gt=null;
   if(e.type==="pointercancel"||Math.hypot(e.clientX-t.x,e.clientY-t.y)>10||Date.now()-t.t>350)return;
-  if(!getSelection().isCollapsed){getSelection().removeAllRanges();return}
+  if(!getSelection().isCollapsed||(!hm&&!sel.hidden)){getSelection().removeAllRanges();if(!hm)sel.hidden=true;lastRange=null;return}
   const now=Date.now();
   if(now-lt<300){clearTimeout(tt);lt=0;const r=zv.getBoundingClientRect();zoomAt(zs.s>1.5?1:3,e.clientX-r.left,e.clientY-r.top)}
   else{lt=now;tt=setTimeout(toggleFS,300)}
@@ -373,18 +377,53 @@ stage.addEventListener("pointerup",e=>{
 stage.addEventListener("pointercancel",e=>{fp.delete(e.pointerId);tp=null},true);
 
 /* ---------- selection and highlighting ---------- */
-const sel=$("#sel");
+let hm=false,hc="y",hs=null,hr=null,lastRange=null;
+const sel=$("#sel"),dots=[],cb=document.createElement("button"),dn=document.createElement("button");
 Object.keys(COL).forEach(k=>{
-  const b=document.createElement("button");b.className="dot";b.style.background=COL[k].replace(/[\d.]+\)$/,"1)");
-  b.setAttribute("aria-label","Highlight "+k);b.onclick=()=>addHL(k);sel.appendChild(b);
+  const b=document.createElement("button");b.className="dot";b.dataset.k=k;b.style.background=COL[k].replace(/[\d.]+\)$/,"1)");
+  b.setAttribute("aria-label","Highlight colour "+k);
+  b.addEventListener("pointerdown",e=>{e.preventDefault();if(hm){hc=k;selUI()}else addHL(k)});
+  sel.appendChild(b);dots.push(b);
 });
-const cb=document.createElement("button");cb.textContent="Copy";
-cb.onclick=()=>{const t=getSelection().toString();try{navigator.clipboard.writeText(t)}catch(e){document.execCommand("copy")}getSelection().removeAllRanges();sel.hidden=true};
-sel.appendChild(cb);
-sel.addEventListener("pointerdown",e=>e.preventDefault());
+cb.textContent="Copy";dn.textContent="Done";
+cb.addEventListener("pointerdown",e=>{
+  e.preventDefault();
+  try{const g=getSelection(),r=lastRange||(g.rangeCount?g.getRangeAt(0):null);if(r)navigator.clipboard.writeText(r.toString())}catch(x){}
+  getSelection().removeAllRanges();lastRange=null;sel.hidden=true;
+});
+dn.addEventListener("pointerdown",e=>{e.preventDefault();hm=false;getSelection().removeAllRanges();selUI()});
+sel.append(cb,dn);
+function selUI(){
+  $("#hmb").textContent=hm?"Highlighter on":"Highlighter";
+  dots.forEach(d=>d.style.borderColor=hm&&d.dataset.k===hc?"var(--ink)":"var(--line)");
+  dn.hidden=!hm;cb.hidden=hm;sel.hidden=!hm;
+}
+$("#hmb").onclick=()=>{
+  if(!flip)return;hm=!hm;
+  if(hm&&!zs){const r=stage.getBoundingClientRect();openZoom(1,r.left+r.width/2,r.top+r.height/2)}
+  getSelection().removeAllRanges();selUI();
+};
 let sT;document.addEventListener("selectionchange",()=>{
-  clearTimeout(sT);sT=setTimeout(()=>{const s=getSelection();sel.hidden=!(zs&&s.rangeCount&&!s.isCollapsed&&zc.contains(s.anchorNode))},200);
+  clearTimeout(sT);
+  sT=setTimeout(()=>{
+    const g=getSelection();
+    if(zs&&!hm&&g.rangeCount&&!g.isCollapsed&&zc.contains(g.anchorNode)){lastRange=g.getRangeAt(0).cloneRange();sel.hidden=false}
+  },150);
 });
+function caretAt(x,y){
+  for(const dy of [0,5,-5,10,-10]){const r=document.caretRangeFromPoint(x,y+dy);if(r&&r.startContainer.nodeType===3&&zc.contains(r.startContainer))return r}
+  return null;
+}
+function mkRange(a,b){
+  const r=document.createRange();r.setStart(a.startContainer,a.startOffset);r.setEnd(b.startContainer,b.startOffset);
+  if(r.collapsed){r.setStart(b.startContainer,b.startOffset);r.setEnd(a.startContainer,a.startOffset)}
+  return r;
+}
+function hlMove(e){
+  if(!hs)return;const b=caretAt(e.clientX,e.clientY);if(!b)return;
+  hr=mkRange(hs,b);const g=getSelection();g.removeAllRanges();g.addRange(hr);
+}
+function hlEnd(){const r=hr;hs=null;hr=null;if(r&&!r.collapsed&&r.toString().trim())addHL(hc,r);else getSelection().removeAllRanges()}
 const off=(root,node,o)=>{const r=document.createRange();r.selectNodeContents(root);r.setEnd(node,o);return r.toString().length};
 function wrap(root,h){
   if(!root)return;
@@ -402,9 +441,10 @@ function paintHL(h){
   h.r?drawRects(pg.querySelector(".hl"),h):wrap(pg.querySelector(".inner"),h);
 }
 function zkeep(){const s=zs.s,x=zs.x,y=zs.y;zbuild();zs.s=s;zs.x=x;zs.y=y;zclamp();zapply();hiSoon()}
-function addHL(c){
-  const s=getSelection();if(!zs||!s.rangeCount||s.isCollapsed)return;
-  const r=s.getRangeAt(0),txt=s.toString().replace(/\s+/g," ").trim().slice(0,140),mk=()=>Date.now()+Math.random().toString(36).slice(2,5),made=[];
+function addHL(c,rng){
+  const g=getSelection(),r=rng||(g.rangeCount&&!g.isCollapsed?g.getRangeAt(0):lastRange);
+  if(!zs||!r||r.collapsed)return;
+  const txt=r.toString().replace(/\s+/g," ").trim().slice(0,140),mk=()=>Date.now()+Math.random().toString(36).slice(2,5),made=[];
   if(pdf){
     const by={},boxes=[...zc.querySelectorAll(".zp")].map(d=>[+d.dataset.p,d.getBoundingClientRect()]);
     for(const q of r.getClientRects()){
@@ -423,7 +463,8 @@ function addHL(c){
       if(b>a)made.push({id:mk(),p:+d.dataset.p,c,t:txt,a,b});
     }
   }
-  s.removeAllRanges();sel.hidden=true;if(!made.length)return;
+  g.removeAllRanges();lastRange=null;if(!hm)sel.hidden=true;
+  if(!made.length){note("Couldn’t highlight that. Try selecting the text again.");setTimeout(()=>note(""),2500);return}
   made.forEach(h=>{cur.hl.push(h);paintHL(h);if(h.r){const l=zc.querySelector('.zp[data-p="'+h.p+'"] .hl');drawRects(l,h)}});
   if(!pdf)zkeep();saveMeta();
 }
@@ -443,7 +484,7 @@ function panel(kind){
   const list=kind==="m"
     ?cur.marks.map(i=>({p:i,t:"Page "+(i+1),del:()=>{cur.marks=cur.marks.filter(v=>v!==i)}}))
     :cur.hl.slice().sort((a,b)=>a.p-b.p).map(h=>({p:h.p,c:h.c,t:"Page "+(h.p+1)+(h.t?": "+h.t.slice(0,60):""),del:()=>delHL(h)}));
-  if(!list.length)m.textContent=kind==="m"?"No marks yet.":"No highlights yet. Zoom in, press and hold a word, then pick a colour.";
+  if(!list.length)m.textContent=kind==="m"?"No marks yet.":"No highlights yet. Press Highlighter, pick a colour, then drag a finger over the text.";
   list.forEach(x=>{
     const d=document.createElement("div"),g=document.createElement("button"),r=document.createElement("button");
     g.textContent=x.t;g.style.cssText="flex:1;text-align:left"+(x.c?";border-left:8px solid "+COL[x.c]:"");r.textContent="Remove";
@@ -476,6 +517,51 @@ if(App)App.addListener("backButton",()=>{
   else if(!$("#rd").hidden)$("#back").click();
   else App.exitApp();
 });
+
+/* ---------- backup, restore and sharing ---------- */
+const banner=t=>{const u=$("#upd");u.hidden=false;u.textContent=t};
+async function shareFile(name,text,mime){
+  const P=PL();
+  if(P.Filesystem&&P.Share){
+    const r=await P.Filesystem.writeFile({path:name,data:text,directory:"CACHE",encoding:"utf8"});
+    await P.Share.share({title:name,dialogTitle:"Save or share",files:[r.uri]});
+  }else{
+    const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([text],{type:mime}));a.download=name;a.click();
+  }
+}
+$("#bk").onclick=async()=>{
+  try{
+    const bs=await tx("m","readonly",s=>s.getAll());
+    const data={app:"flipbook-reader",v:1,saved:new Date().toISOString(),books:bs.map(b=>({name:b.name,type:b.type,total:b.total,page:b.page,marks:b.marks||[],hl:b.hl||[]}))};
+    await shareFile("flipbook-backup-"+data.saved.slice(0,10)+".json",JSON.stringify(data),"application/json");
+  }catch(e){banner("Couldn’t create the backup.")}
+};
+$("#rst").onchange=async e=>{
+  const f=e.target.files[0];e.target.value="";if(!f)return;
+  try{
+    const d=JSON.parse(await f.text());if(d.app!=="flipbook-reader"||!Array.isArray(d.books))throw new Error("not a backup");
+    const bs=await tx("m","readonly",s=>s.getAll());let n=0;const miss=[];
+    for(const x of d.books){
+      const b=bs.find(y=>y.name===x.name&&y.type===x.type);
+      if(!b){miss.push(x.name);continue}
+      const ids=new Set((b.hl||[]).map(h=>h.id));
+      b.hl=(b.hl||[]).concat((x.hl||[]).filter(h=>!ids.has(h.id)));
+      b.marks=[...new Set([...(b.marks||[]),...(x.marks||[])])].sort((p,q)=>p-q);
+      if(!b.page)b.page=x.page||0;
+      await tx("m","readwrite",s=>s.put(b));n++;
+    }
+    renderLib();
+    banner("Restored notes for "+n+" book"+(n===1?"":"s")+"."+(miss.length?" Add these books first, then restore again: "+miss.join(", "):""));
+  }catch(err){banner("That file isn’t a Flipbook Reader backup.")}
+};
+async function exportNotes(b){
+  try{
+    const hl=(b.hl||[]).slice().sort((p,q)=>p.p-q.p),mk=b.marks||[];
+    let t=b.name+"\n\nHighlights\n"+(hl.length?hl.map(h=>"- Page "+(h.p+1)+": "+(h.t||"(no text)")).join("\n"):"(none)");
+    t+="\n\nBookmarked pages\n"+(mk.length?mk.map(i=>i+1).join(", "):"(none)")+"\n";
+    await shareFile((b.name.replace(/[^\w\- ]+/g,"").trim().slice(0,50)||"book")+" notes.txt",t,"text/plain");
+  }catch(e){banner("Couldn’t share the notes.")}
+}
 
 /* ---------- updates ---------- */
 (function(){
