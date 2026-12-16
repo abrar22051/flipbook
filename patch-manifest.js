@@ -58,3 +58,12 @@ public class MainActivity extends BridgeActivity {
 }
 `);
 }
+
+// Show the version name from package.json in Android's app info.
+const gr = "android/app/build.gradle";
+if (fs.existsSync(gr)) {
+  const v = JSON.parse(fs.readFileSync("package.json", "utf8")).version;
+  let g = fs.readFileSync(gr, "utf8");
+  g = g.replace(/versionName\s+"[^"]*"/, 'versionName "' + v + '"');
+  fs.writeFileSync(gr, g);
+}
