@@ -78,7 +78,7 @@ mark{color:inherit;border-radius:2px}
 <script src="lib/jszip.min.js"></script>
 <script src="lib/page-flip.browser.js"></script>
 <script>
-const $=s=>document.querySelector(s),REPO="__REPO__",VER=Number("__VERSION__")||0,PL=()=>(window.Capacitor&&Capacitor.Plugins)||{};
+const $=s=>document.querySelector(s),REPO="__REPO__",VER=Number("__VERSION__")||0,APPV="1.0.5",PL=()=>(window.Capacitor&&Capacitor.Plugins)||{};
 pdfjsLib.GlobalWorkerOptions.workerSrc="lib/pdf.worker.min.js";
 const COL={y:"rgba(255,214,0,.45)",g:"rgba(80,200,90,.42)",b:"rgba(70,150,255,.4)",p:"rgba(255,80,150,.4)"};
 const dbp=new Promise((ok,no)=>{const r=indexedDB.open("fb",1);r.onupgradeneeded=()=>{r.result.createObjectStore("m",{keyPath:"id"});r.result.createObjectStore("f")};r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
@@ -269,7 +269,8 @@ function zpage(p,pwc,hc){
 async function textLayer(p,tl,pwc){
   try{
     const pg=await pdf.getPage(p+1),tc=await pg.getTextContent();
-    await pdfjsLib.renderTextLayer({textContentSource:tc,textContent:tc,container:tl,viewport:pg.getViewport({scale:pwc/pw}),textDivs:[]}).promise;
+    const vp=pg.getViewport({scale:pwc/pw});tl.style.setProperty("--scale-factor",vp.scale);
+    await pdfjsLib.renderTextLayer({textContentSource:tc,textContent:tc,container:tl,viewport:vp,textDivs:[]}).promise;
     if(hm&&!tl.children.length){note("This page has no selectable text (it may be a scan).");setTimeout(()=>note(""),3500)}
   }catch(e){if(hm){note("Couldn’t read this page’s text.");setTimeout(()=>note(""),3500)}}
 }
@@ -328,7 +329,7 @@ const dd=()=>{const [a,b]=[...ptr.values()];return Math.hypot(a[0]-b[0],a[1]-b[1
 const mm=()=>{const [a,b]=[...ptr.values()];return[(a[0]+b[0])/2,(a[1]+b[1])/2]};
 zv.addEventListener("pointerdown",e=>{
   if(!zs)return;ptr.set(e.pointerId,[e.clientX,e.clientY]);
-  if(ptr.size===1){gt={x:e.clientX,y:e.clientY,t:Date.now()};gp=false;hr=null;hs=hm?caretAt(e.clientX,e.clientY):null}
+  if(ptr.size===1){gt={x:e.clientX,y:e.clientY,t:Date.now()};gp=false;hr=null;hs=hm?caretAt(e.clientX,e.clientY):null;const W=zv.clientWidth,w=zs.cw*zs.s;gt.l=zs.x>=-2;gt.r=zs.x<=W-w+2}
   else if(ptr.size===2){gt=null;gp=true;hs=null;hr=null;gd=dd();gm=mm()}
 });
 zv.addEventListener("pointermove",e=>{
@@ -347,11 +348,16 @@ function pup(e){
   if(gp){if(!ptr.size){gp=false;if(zs.s<1.05)closeZoom();else hiSoon()}return}
   if(hm){gt=null;if(!ptr.size)hlEnd();return}
   if(!gt||ptr.size)return;const t=gt;gt=null;
-  if(e.type==="pointercancel"||Math.hypot(e.clientX-t.x,e.clientY-t.y)>10||Date.now()-t.t>350)return;
+  const dx=e.clientX-t.x,dy=e.clientY-t.y;
+  if(e.type!=="pointercancel"&&Math.abs(dx)>70&&Math.abs(dx)>1.8*Math.abs(dy)&&(dx<0?t.r:t.l)){getSelection().removeAllRanges();step(dx<0?1:-1);return}
+  if(e.type==="pointercancel"||Math.hypot(dx,dy)>10||Date.now()-t.t>350)return;
   if(!getSelection().isCollapsed||(!hm&&!sel.hidden)){getSelection().removeAllRanges();if(!hm)sel.hidden=true;lastRange=null;return}
   const now=Date.now();
   if(now-lt<300){clearTimeout(tt);lt=0;const r=zv.getBoundingClientRect();zoomAt(zs.s>1.5?1:3,e.clientX-r.left,e.clientY-r.top)}
-  else{lt=now;tt=setTimeout(toggleFS,300)}
+  else{
+    lt=now;const r=zv.getBoundingClientRect(),f=(e.clientX-r.left)/r.width,fit=zs.s<=1.05;
+    tt=setTimeout(()=>{if(fit&&f<.22)step(-1);else if(fit&&f>.78)step(1);else toggleFS()},300);
+  }
 }
 zv.addEventListener("pointerup",pup);zv.addEventListener("pointercancel",pup);
 
@@ -377,7 +383,13 @@ stage.addEventListener("pointerup",e=>{
 stage.addEventListener("pointercancel",e=>{fp.delete(e.pointerId);tp=null},true);
 
 /* ---------- selection and highlighting ---------- */
-let hm=false,hc="y",hs=null,hr=null,lastRange=null;
+let hm=false,hc="y",hs=null,hr=null,lastRange=null,lastTxt="";
+function copyText(t){
+  if(!t)return;
+  try{navigator.clipboard.writeText(t).catch(()=>fb(t))}catch(e){fb(t)}
+  function fb(x){const a=document.createElement("textarea");a.value=x;a.style.cssText="position:fixed;opacity:0";document.body.appendChild(a);a.select();try{document.execCommand("copy")}catch(e){}a.remove()}
+  note("Copied");setTimeout(()=>note(""),1500);
+}
 const sel=$("#sel"),dots=[],cb=document.createElement("button"),dn=document.createElement("button");
 Object.keys(COL).forEach(k=>{
   const b=document.createElement("button");b.className="dot";b.dataset.k=k;b.style.background=COL[k].replace(/[\d.]+\)$/,"1)");
@@ -385,18 +397,19 @@ Object.keys(COL).forEach(k=>{
   b.addEventListener("pointerdown",e=>{e.preventDefault();if(hm){hc=k;selUI()}else addHL(k)});
   sel.appendChild(b);dots.push(b);
 });
-cb.textContent="Copy";dn.textContent="Done";
+cb.textContent="Copy";dn.textContent="Done";dn.hidden=true;
 cb.addEventListener("pointerdown",e=>{
   e.preventDefault();
-  try{const g=getSelection(),r=lastRange||(g.rangeCount?g.getRangeAt(0):null);if(r)navigator.clipboard.writeText(r.toString())}catch(x){}
-  getSelection().removeAllRanges();lastRange=null;sel.hidden=true;
+  const g=getSelection(),r=lastRange||(g.rangeCount&&!g.isCollapsed?g.getRangeAt(0):null);
+  copyText(r?r.toString().replace(/\s+/g," ").trim():lastTxt);
+  if(!hm){g.removeAllRanges();lastRange=null;sel.hidden=true}
 });
 dn.addEventListener("pointerdown",e=>{e.preventDefault();hm=false;getSelection().removeAllRanges();selUI()});
 sel.append(cb,dn);
 function selUI(){
   $("#hmb").textContent=hm?"Highlighter on":"Highlighter";
   dots.forEach(d=>d.style.borderColor=hm&&d.dataset.k===hc?"var(--ink)":"var(--line)");
-  dn.hidden=!hm;cb.hidden=hm;sel.hidden=!hm;
+  dn.hidden=!hm;sel.hidden=!hm&&sel.hidden;
 }
 $("#hmb").onclick=()=>{
   if(!flip)return;hm=!hm;
@@ -423,7 +436,7 @@ function hlMove(e){
   if(!hs)return;const b=caretAt(e.clientX,e.clientY);if(!b)return;
   hr=mkRange(hs,b);const g=getSelection();g.removeAllRanges();g.addRange(hr);
 }
-function hlEnd(){const r=hr;hs=null;hr=null;if(r&&!r.collapsed&&r.toString().trim())addHL(hc,r);else getSelection().removeAllRanges()}
+function hlEnd(){const r=hr;hs=null;hr=null;if(r&&!r.collapsed&&r.toString().trim()){lastTxt=r.toString().replace(/\s+/g," ").trim();addHL(hc,r)}else getSelection().removeAllRanges()}
 const off=(root,node,o)=>{const r=document.createRange();r.selectNodeContents(root);r.setEnd(node,o);return r.toString().length};
 function wrap(root,h){
   if(!root)return;
@@ -483,12 +496,13 @@ function panel(kind){
   if(!cur)return;m.dataset.k=kind;m.innerHTML="";m.hidden=false;
   const list=kind==="m"
     ?cur.marks.map(i=>({p:i,t:"Page "+(i+1),del:()=>{cur.marks=cur.marks.filter(v=>v!==i)}}))
-    :cur.hl.slice().sort((a,b)=>a.p-b.p).map(h=>({p:h.p,c:h.c,t:"Page "+(h.p+1)+(h.t?": "+h.t.slice(0,60):""),del:()=>delHL(h)}));
+    :cur.hl.slice().sort((a,b)=>a.p-b.p).map(h=>({p:h.p,c:h.c,t:"Page "+(h.p+1)+(h.t?": "+h.t.slice(0,60):""),full:h.t,del:()=>delHL(h)}));
   if(!list.length)m.textContent=kind==="m"?"No marks yet.":"No highlights yet. Press Highlighter, pick a colour, then drag a finger over the text.";
   list.forEach(x=>{
     const d=document.createElement("div"),g=document.createElement("button"),r=document.createElement("button");
     g.textContent=x.t;g.style.cssText="flex:1;text-align:left"+(x.c?";border-left:8px solid "+COL[x.c]:"");r.textContent="Remove";
     g.onclick=()=>{m.hidden=true;jump(x.p)};
+    if(x.full){const c=document.createElement("button");c.textContent="Copy";c.onclick=()=>copyText(x.full);d.append(g,c,r);m.appendChild(d);return}
     r.onclick=()=>{x.del();sync();saveMeta();m.hidden=true;panel(kind)};
     d.append(g,r);m.appendChild(d);
   });
@@ -566,7 +580,7 @@ async function exportNotes(b){
 /* ---------- updates ---------- */
 (function(){
   const hd=$("#lib header"),ver=document.createElement("small"),bt=document.createElement("button"),up=$("#upd");
-  ver.textContent="Version "+(VER||"dev");bt.textContent="Check for update";hd.append(ver,bt);
+  ver.textContent="Version "+APPV+(VER?" (build "+VER+")":"");bt.textContent="Check for update";hd.append(ver,bt);
   const msg=t=>{up.hidden=false;up.textContent=t};
   async function check(){
     bt.disabled=true;msg("Checking for updates…");
@@ -574,7 +588,7 @@ async function exportNotes(b){
       const r=await fetch("https://api.github.com/repos/"+REPO+"/releases/latest",{cache:"no-store"});
       if(!r.ok)throw new Error("bad response");
       const j=await r.json(),n=parseInt(String(j.tag_name).replace(/\D/g,""),10),a=(j.assets||[]).find(x=>/\.apk$/.test(x.name));
-      if(!(n>VER)||!a){msg("You’re up to date (version "+VER+").");return}
+      if(!(n>VER)||!a){msg("You’re up to date (version "+APPV+").");return}
       up.textContent="Version "+n+" is available.";
       const g=document.createElement("button");g.textContent="Download and install";
       g.onclick=()=>install(a.browser_download_url,n);up.appendChild(g);
